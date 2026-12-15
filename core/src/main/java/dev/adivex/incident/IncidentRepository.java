@@ -1,38 +1,75 @@
 package dev.adivex.incident;
 
 import java.util.List;
-import java.util.ArrayList;
 import java.util.Optional;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+
 import org.springframework.stereotype.Repository;
-import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class IncidentRepository {
 
-    private final ConcurrentHashMap<Long, Incident> incidents = new ConcurrentHashMap<>();
+    private final IncidentJpaRepository jpaRepository;
+    private final EntityManager entityManager;
 
-    public Incident save(Incident incident) {
-        incidents.put(incident.id(), incident);
-        return incident;
+    public IncidentRepository(
+            IncidentJpaRepository jpaRepository,
+            EntityManager entityManager) {
+
+        this.jpaRepository = jpaRepository;
+        this.entityManager = entityManager;
     }
 
+    @Transactional
+    public Incident create(Incident incident) {
+
+        IncidentEntity entity = new IncidentEntity(
+                incident.serviceName(),
+                incident.failureType(),
+                incident.severity(),
+                incident.status(),
+                incident.createdAt()
+        );
+
+        return jpaRepository.save(entity).toDomain();
+    }
+
+    @Transactional(readOnly = true)
     public Optional<Incident> findById(Long id) {
-        return Optional.ofNullable(incidents.get(id));
+
+        return jpaRepository.findById(id)
+                .map(IncidentEntity::toDomain);
     }
 
+    @Transactional(readOnly = true)
     public List<Incident> findAll() {
-        return new ArrayList<>(incidents.values());
+
+        return jpaRepository.findAll()
+                .stream()
+                .map(IncidentEntity::toDomain)
+                .toList();
     }
 
+    @Transactional
     public Optional<Incident> updateStatus(
             Long id,
             IncidentStatus newStatus) {
 
-        Incident updated = incidents.computeIfPresent(
+        IncidentEntity entity = entityManager.find(
+                IncidentEntity.class,
                 id,
-                (key, incident) -> incident.withStatus(newStatus));
+                LockModeType.PESSIMISTIC_WRITE
+        );
 
-        return Optional.ofNullable(updated);
+        if (entity == null) {
+            return Optional.empty();
+        }
+
+        entity.updateStatus(newStatus);
+
+        return Optional.of(entity.toDomain());
     }
-
 }

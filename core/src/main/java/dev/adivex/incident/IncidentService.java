@@ -3,14 +3,15 @@ package dev.adivex.incident;
 import java.util.List;
 import java.util.Optional;
 import java.time.Instant;
-import java.util.concurrent.atomic.AtomicLong;
+import java.time.temporal.ChronoUnit;
+
 import org.springframework.stereotype.Service;
 
 @Service
 public class IncidentService {
 
     private final IncidentRepository repository;
-    private final AtomicLong idGenerator = new AtomicLong(0);
+
 
     public IncidentService(IncidentRepository repository) {
         this.repository = repository;
@@ -36,14 +37,14 @@ public class IncidentService {
         }
 
         Incident incident = new Incident(
-                idGenerator.incrementAndGet(),
+                null,
                 serviceName,
                 failureType,
                 severity,
                 IncidentStatus.OPEN,
-                Instant.now());
+                Instant.now().truncatedTo(ChronoUnit.MICROS));
 
-        return repository.save(incident);
+        return repository.create(incident);
     }
 
     public List<Incident> getAllIncidents() {
