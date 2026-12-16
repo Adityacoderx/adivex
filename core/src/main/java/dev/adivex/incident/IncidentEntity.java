@@ -59,4 +59,7 @@ public class IncidentEntity {
     public void updateStatus(IncidentStatus newStatus) {
         this.status = toDomain().withStatus(newStatus).status();
     }
+    public Long getId() {
+    return id;
+}
 }

@@ -8,19 +8,24 @@ import jakarta.persistence.LockModeType;
 
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 
 @Repository
 public class IncidentRepository {
 
     private final IncidentJpaRepository jpaRepository;
     private final EntityManager entityManager;
+    private final IncidentHistoryJpaRepository historyRepository;
 
     public IncidentRepository(
             IncidentJpaRepository jpaRepository,
-            EntityManager entityManager) {
+            EntityManager entityManager,
+            IncidentHistoryJpaRepository historyRepository) {
 
         this.jpaRepository = jpaRepository;
         this.entityManager = entityManager;
+        this.historyRepository = historyRepository;
     }
 
     @Transactional
@@ -31,10 +36,19 @@ public class IncidentRepository {
                 incident.failureType(),
                 incident.severity(),
                 incident.status(),
-                incident.createdAt()
-        );
+                incident.createdAt());
 
-        return jpaRepository.save(entity).toDomain();
+        IncidentEntity saved = jpaRepository.save(entity);
+
+        IncidentHistoryEntity history = new IncidentHistoryEntity(
+                saved,
+                null,
+                incident.status(),
+                incident.createdAt());
+
+        historyRepository.save(history);
+
+        return saved.toDomain();
     }
 
     @Transactional(readOnly = true)
@@ -61,15 +75,34 @@ public class IncidentRepository {
         IncidentEntity entity = entityManager.find(
                 IncidentEntity.class,
                 id,
-                LockModeType.PESSIMISTIC_WRITE
-        );
+                LockModeType.PESSIMISTIC_WRITE);
 
         if (entity == null) {
             return Optional.empty();
         }
 
+        IncidentStatus oldStatus = entity.toDomain().status();
+
         entity.updateStatus(newStatus);
+
+        IncidentHistoryEntity history = new IncidentHistoryEntity(
+                entity,
+                oldStatus,
+                newStatus,
+                Instant.now().truncatedTo(ChronoUnit.MICROS));
+
+        historyRepository.save(history);
 
         return Optional.of(entity.toDomain());
     }
+    @Transactional(readOnly = true)
+public List<IncidentHistory> findHistoryByIncidentId(
+        Long incidentId) {
+
+    return historyRepository
+            .findByIncident_IdOrderByChangedAtAscIdAsc(incidentId)
+            .stream()
+            .map(IncidentHistoryEntity::toDomain)
+            .toList();
+}
 }

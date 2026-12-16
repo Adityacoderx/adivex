@@ -114,4 +114,96 @@ class IncidentServiceTest {
                                 999L,
                                 IncidentStatus.INVESTIGATING).isEmpty());
         }
+        @Test
+void shouldCreateHistoryWhenIncidentIsCreated() {
+
+    Incident incident = service.createIncident(
+            "payment-demo",
+            FailureType.PAYMENT_TIMEOUT,
+            IncidentSeverity.HIGH
+    );
+
+    entityManager.flush();
+    entityManager.clear();
+
+    var history = service.getIncidentHistory(incident.id())
+            .orElseThrow();
+
+    assertEquals(1, history.size());
+
+    IncidentHistory entry = history.getFirst();
+
+    assertEquals(incident.id(), entry.incidentId());
+    assertNull(entry.oldStatus());
+    assertEquals(IncidentStatus.OPEN, entry.newStatus());
+    assertEquals(incident.createdAt(), entry.changedAt());
+}
+@Test
+void shouldTrackCompleteIncidentLifecycle() {
+
+    Incident incident = service.createIncident(
+            "payment-demo",
+            FailureType.DUPLICATE_PAYMENT,
+            IncidentSeverity.CRITICAL
+    );
+
+    service.updateStatus(incident.id(),
+            IncidentStatus.INVESTIGATING).orElseThrow();
+
+    service.updateStatus(incident.id(),
+            IncidentStatus.RESOLVED).orElseThrow();
+
+    service.updateStatus(incident.id(),
+            IncidentStatus.CLOSED).orElseThrow();
+
+    entityManager.flush();
+    entityManager.clear();
+
+    var history = service.getIncidentHistory(incident.id())
+            .orElseThrow();
+
+    assertEquals(4, history.size());
+
+    assertEquals(IncidentStatus.OPEN,
+            history.get(0).newStatus());
+
+    assertEquals(IncidentStatus.INVESTIGATING,
+            history.get(1).newStatus());
+
+    assertEquals(IncidentStatus.RESOLVED,
+            history.get(2).newStatus());
+
+    assertEquals(IncidentStatus.CLOSED,
+            history.get(3).newStatus());
+}
+@Test
+void shouldNotCreateHistoryForInvalidTransition() {
+
+    Incident incident = service.createIncident(
+            "payment-demo",
+            FailureType.PAYMENT_TIMEOUT,
+            IncidentSeverity.HIGH
+    );
+
+    assertThrows(IllegalArgumentException.class,
+            () -> service.updateStatus(
+                    incident.id(),
+                    IncidentStatus.CLOSED
+            ));
+
+    entityManager.flush();
+    entityManager.clear();
+
+    var history = service.getIncidentHistory(incident.id())
+            .orElseThrow();
+
+    assertEquals(1, history.size());
+
+    assertEquals(IncidentStatus.OPEN,
+            history.getFirst().newStatus());
+
+    assertEquals(IncidentStatus.OPEN,
+            service.getIncidentById(incident.id())
+                    .orElseThrow().status());
+}
 }

@@ -61,4 +61,12 @@ public class IncidentController {
         return ResponseEntity.of(
                 service.updateStatus(id, request.status()));
     }
+
+    @GetMapping("/{id}/history")
+    public ResponseEntity<List<IncidentHistory>> getIncidentHistory(
+            @PathVariable Long id) {
+
+        return ResponseEntity.of(
+                service.getIncidentHistory(id));
+    }
 }

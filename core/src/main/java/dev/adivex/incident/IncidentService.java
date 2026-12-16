@@ -61,4 +61,11 @@ public class IncidentService {
 
         return repository.updateStatus(id, newStatus);
     }
+    public Optional<List<IncidentHistory>> getIncidentHistory(
+        Long incidentId) {
+
+    return repository.findById(incidentId)
+            .map(incident ->
+                    repository.findHistoryByIncidentId(incidentId));
+}
 }
