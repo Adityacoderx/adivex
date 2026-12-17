@@ -68,4 +68,17 @@ public class IncidentService {
             .map(incident ->
                     repository.findHistoryByIncidentId(incidentId));
 }
+public Incident findOrCreateIncident(
+        String serviceName,
+        FailureType failureType,
+        IncidentSeverity severity) {
+
+    return repository
+            .findActiveIncident(serviceName, failureType)
+            .orElseGet(() -> createIncident(
+                    serviceName,
+                    failureType,
+                    severity
+            ));
+}
 }

@@ -105,4 +105,20 @@ public List<IncidentHistory> findHistoryByIncidentId(
             .map(IncidentHistoryEntity::toDomain)
             .toList();
 }
+@Transactional(readOnly = true)
+public Optional<Incident> findActiveIncident(
+        String serviceName,
+        FailureType failureType) {
+
+    return jpaRepository
+            .findFirstByServiceNameAndFailureTypeAndStatusInOrderByIdDesc(
+                    serviceName,
+                    failureType,
+                    List.of(
+                            IncidentStatus.OPEN,
+                            IncidentStatus.INVESTIGATING
+                    )
+            )
+            .map(IncidentEntity::toDomain);
+}
 }
