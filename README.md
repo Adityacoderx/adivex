@@ -1,76 +1,167 @@
 # ADIVEX
-Agentic Diagnostics, Intelligence, Verification & Execution
 
 **One Failure. Multiple Futures. One Verified Fix.**
 
-Day 1 prototype by Aditya Nadhediya • 13 December 2026
+What happens when a payment succeeds but the customer never gets a confirmation? ADIVEX replays the same failure under three retry strategies, compares the outcomes and records incidents in PostgreSQL.
 
-## First experiment
+**Java 21** · **Spring Boot 3.5.7** · **PostgreSQL 17** · **Flyway** · **JUnit 5**
 
-A payment commits but its response gets lost for every fifth order. A timeout leaves the caller uncertain about the outcome. Repeat the same 100 orders with a fresh in-memory ledger per strategy.
+[Experiment](#the-100-order-experiment) · [Run locally](#run-locally-on-windows) · [API](#api-reference) · [Tests](#verification)
 
-| Strategy | Acknowledged | Charges | Extra charges |
-|---|---:|---:|---:|
-| Baseline | 80 | 100 | 0 |
-| Retry once | 100 | 120 | 20 |
-| Retry with the original order ID | 100 | 100 | 0 |
+## The 100-order experiment
 
-An idempotent operation can be repeated without changing its intended effect. Here a HashSet tracks order IDs. A repeated insertion returns false, so the retry skips the second charge. The set is local to one sequential run. Durable storage and concurrent requests remain future work.
+Every fifth order loses its first response **after** the charge commits. Each strategy starts with a fresh in-memory ledger. No real payments are made.
 
-## Quick start on Windows
+| Strategy | Acknowledged | Charges | Extra charges | Missing payments |
+|---|---:|---:|---:|---:|
+| `BASELINE` | 80 | 100 | 0 | 0 |
+| `RETRY_ONCE` | 100 | 120 | 20 | 0 |
+| **`IDEMPOTENT_RETRY`** | **100** | **100** | **0** | **0** |
 
-Install a full JDK 21. Extract the ZIP, open the folder containing pom.xml in VS Code, and start PowerShell there. The first experiment runs offline.
+For order 5, the first charge succeeds and the response disappears. A blind retry charges the order again. An idempotent retry checks the same order ID, sees the previous charge and returns confirmation without charging twice.
 
-~~~powershell
-java -version
-javac -version
+The tournament skips the baseline and recommends the first candidate with 100 orders, 100 acknowledgements, 100 charges, zero duplicates and zero missing payments. If no candidate passes, it returns `NONE`. The result applies to this simulated workload.
+
+### Try the simulator in one command
+
+From the repository root with JDK 21 installed, run the simulation offline.
+
+```powershell
 java .\payment-demo\src\main\java\dev\adivex\Replay.java
-~~~
+```
 
-To run all six JUnit tests and package both apps, use the included Maven wrapper. The first build needs internet access.
+## How it works
 
-~~~powershell
-.\mvnw.cmd clean package
-~~~
+| Module | Local port | Responsibility |
+|---|---:|---|
+| `payment-demo` | 8081 | Replays 100 orders and returns aggregate payment metrics. |
+| `core` | 8080 | Compares strategies, detects failures and manages incidents and status history. |
 
-In one terminal start Payment Demo.
+- **Detection** checks duplicates, missing payments and unacknowledged orders independently. One observation can trigger multiple incidents. The simulation treats missing acknowledgements as a timeout signal.
+- **Incident lifecycle** follows `OPEN → INVESTIGATING → RESOLVED → CLOSED`. Creating an incident and updating its status both record history in the same transaction as the change.
+- **Concurrency** uses a PostgreSQL partial unique index to allow one active incident per service and failure type. Active means `OPEN` or `INVESTIGATING`. Detection reuses active incidents and retries once on a conflict with `uq_active_incident`. Status updates use a pessimistic write lock.
+- **Scope** is a local, request-driven prototype. Order IDs live for a single replay. PostgreSQL persists incidents and their history. Automatic production repair, continuous monitoring and AI diagnosis are outside the current implementation.
 
-~~~powershell
-java -Xmx192m -jar .\payment-demo\target\payment-demo-0.1.0-SNAPSHOT.jar
-~~~
+## Run locally on Windows
 
-In another terminal start Core.
+Use PowerShell, a full JDK 21 and a running PostgreSQL server. The Maven wrapper downloads dependencies on the first build. Run project commands from the directory containing `mvnw.cmd`.
 
-~~~powershell
-java -Xmx192m -jar .\core\target\core-0.1.0-SNAPSHOT.jar
-~~~
+### 1. Build both modules
 
-Open [the tournament](http://127.0.0.1:8080/tournament). Core calls Payment Demo on port 8081 sequentially. Expect IDEMPOTENT_RETRY. Core recommends the first candidate with 100 acknowledgements, 100 charges, no missing orders and no duplicates. It returns NONE if both fail. Stop each app with Ctrl+C.
+```powershell
+.\mvnw.cmd clean verify
+```
 
-Health checks are available at /actuator/health on both ports. Keep both apps on loopback. This is a deterministic simulation with no real payments, AI, external changes or measured network timeouts.
+The automated suite uses an embedded H2 database for the JPA tests. PostgreSQL is required for the live Core application.
 
-## Practice
+### 2. Prepare PostgreSQL once
 
-1. Predict the three rows if every tenth response is lost. Change the divisor in Replay.java, run the offline command and compare. Restore 5 before running tests.
-2. Explain why the number of acknowledgements alone is insufficient.
-3. Use Git locally after reviewing the files.
+If `adivex_user` already owns `adivex_db`, skip this step. For a fresh local setup, open psql with a PostgreSQL administrator account. Adjust the executable path to your installation.
 
-~~~powershell
-git init -b main
-git add .
-git status
-git commit -m "Build a repeatable payment replay and reject duplicate charges"
-~~~
+```powershell
+& "E:\PostgreSQL\17\bin\psql.exe" -h localhost -p 5432 -U postgres -d postgres -W
+```
 
-## Target milestones
+Enter the following commands at the psql prompt. The password command prompts privately.
 
-- Dec 13–16 — Replay, REST contract, negative tests and a saved incident snapshot.
-- Dec 17–22 — Separate timeout and duplicate scenarios. Add controlled delays, bounded retries, SQL idempotency and concurrency tests.
-- Dec 23–27 — Reproduce connection exhaustion using a small PostgreSQL pool. Compare pool sizing with reliable connection release.
-- Dec 28–31 — Add Micrometer, Prometheus and Grafana. Record latency, throughput, errors and resource use per run.
-- Jan 1–5 — Add Python LangGraph and LangChain with cited runbooks, pgvector and read-only MCP tools. Use fixtures until an API budget is approved.
-- Jan 6–9 — Generate Proof of Repair reports, test approval gates and index verified outcomes only.
-- Jan 10–12 — Add a small React comparison view and CI. Prioritize reproducibility over UI polish.
-- Jan 13–14 — Repeat all scenarios from a clean checkout, record a demo and target v1.0.0. Reserve Jan 15 for fixes.
+```sql
+CREATE ROLE adivex_user WITH LOGIN;
+\password adivex_user
+CREATE DATABASE adivex_db OWNER adivex_user;
+\q
+```
 
-Daily budget is three project hours, 90 minutes of Java DSA and 30 minutes of CS fundamentals.
+On an empty database, Flyway applies [V1](core/src/main/resources/db/migration/V1__initial_incident_schema.sql) at startup. Hibernate then validates the mapped schema. Leave automatic baselining disabled.
+
+For an existing database created before Flyway, back it up and compare its tables, constraints and partial index with V1 before marking it as baselined. A baseline records an existing schema version and skips V1. Keep future schema changes in new versioned migrations. The historical manual SQL file is unnecessary for a fresh installation.
+
+### 3. Start Payment Demo in terminal 1
+
+```powershell
+.\mvnw.cmd -pl payment-demo spring-boot:run
+```
+
+### 4. Start Core in terminal 2
+
+Set the application user's password in the same PowerShell session that launches Core. Keep credentials out of source control.
+
+```powershell
+$env:ADIVEX_DB_PASSWORD = [System.Net.NetworkCredential]::new("", (Read-Host "Database password for adivex_user" -AsSecureString)).Password
+.\mvnw.cmd -pl core spring-boot:run
+```
+
+### 5. Run the demo in terminal 3
+
+```powershell
+$base = "http://127.0.0.1:8080"
+$report = Invoke-RestMethod "$base/tournament"
+$report.runs | Format-Table
+$report.recommendation
+```
+
+Expect `IDEMPOTENT_RETRY`. Next, trigger duplicate detection twice and inspect the returned incident ID.
+
+```powershell
+$endpoint = "$base/api/detection/payments/replay/RETRY_ONCE"
+$first = Invoke-RestMethod -Method Post -Uri $endpoint
+$second = Invoke-RestMethod -Method Post -Uri $endpoint
+$first[0].id
+$second[0].id
+$id = $first[0].id
+Invoke-RestMethod "$base/api/incidents/$id/history" | ConvertTo-Json -Depth 5
+```
+
+Both requests should return the same active incident ID. A newly created incident starts with one history entry from `null` to `OPEN`. Stop each application with Ctrl+C when finished.
+
+## API reference
+
+All routes except `/replay/{strategy}` below use Core on port 8080. Send JSON bodies with `Content-Type: application/json`.
+
+| Method | Route | Behaviour |
+|---|---|---|
+| GET | `/replay/{strategy}` | Payment Demo on port 8081 returns one simulation result. |
+| GET | `/tournament` | Compares all three strategies without creating incidents. |
+| POST | `/api/detection/payments/replay/{strategy}` | Fetches one replay and creates or reuses incidents. |
+| POST | `/api/detection/payments` | Evaluates submitted metrics and returns matching incidents. |
+| POST | `/api/incidents` | Creates an incident. A duplicate active key returns HTTP 409. |
+| GET | `/api/incidents` | Lists incidents. |
+| GET | `/api/incidents/{id}` | Reads an incident by ID. |
+| PATCH | `/api/incidents/{id}/status` | Advances the lifecycle, for example `{"status":"INVESTIGATING"}`. |
+| GET | `/api/incidents/{id}/history` | Lists status changes in chronological order. |
+
+**Manual detection example** for `POST /api/detection/payments`
+
+```json
+{
+  "strategy": "MULTIPLE_FAILURES",
+  "orders": 100,
+  "acknowledged": 80,
+  "charges": 115,
+  "duplicates": 20,
+  "missing": 5
+}
+```
+
+Here, 95 orders have a charge and 20 charges are extra. The detector also sees 20 missing acknowledgements. These counts may overlap. All five counts must be explicit integers. A missing acknowledgement count and an explicit zero have different meanings.
+
+## Verification
+
+The current Maven suite contains **24 tests** across five test classes. Run `.\mvnw.cmd clean verify` after changes.
+
+| Test class | Tests | Coverage |
+|---|---:|---|
+| `ReplayTest` | 3 | Replay outcomes and independent runs |
+| `CoreTest` | 3 | Tournament acceptance criteria |
+| `PaymentFailureDetectorTest` | 6 | Healthy, single-failure, mixed and inconsistent inputs |
+| `PaymentMetricsJsonTest` | 3 | Missing, null, fractional and invalid counts |
+| `IncidentServiceTest` | 9 | H2 persistence, lifecycle rules and audit history |
+
+**PostgreSQL checks** are separate from the H2 suite. Test V1 on an empty database and verify the partial unique index. To check recovery, stop Payment Demo while Core stays up, call `GET /tournament` and expect HTTP 503. Restart Payment Demo and repeat the call. A successful response should return HTTP 200 with the original recommendation.
+
+## Next milestone
+
+Link incident evidence to each replay, including observed counts, expected results and the detection reason. This will make it possible to inspect why an incident was raised even after its status changes.
+
+---
+
+Built by **Aditya Nadhediya** · ADIVEX

@@ -1,5 +1,8 @@
 package dev.adivex.detection;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.databind.JsonNode;
+
 public record PaymentMetrics(
         String strategy,
         int orders,
@@ -7,7 +10,36 @@ public record PaymentMetrics(
         int charges,
         int duplicates,
         int missing
+        
 ) {
+@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+public static PaymentMetrics fromJson(JsonNode body) {
+
+    if (body == null || !body.path("strategy").isTextual()) {
+        throw new IllegalArgumentException(
+                "Strategy must be a string");
+    }
+
+    return new PaymentMetrics(
+            body.get("strategy").textValue(),
+            readCount(body, "orders"),
+            readCount(body, "acknowledged"),
+            readCount(body, "charges"),
+            readCount(body, "duplicates"),
+            readCount(body, "missing"));
+}
+
+private static int readCount(JsonNode body, String name) {
+
+    JsonNode value = body.path(name);
+
+    if (!value.isIntegralNumber() || !value.canConvertToInt()) {
+        throw new IllegalArgumentException(
+                name + " must be a 32-bit integer");
+    }
+
+    return value.intValue();
+}
 
     public PaymentMetrics {
 
@@ -35,6 +67,11 @@ public record PaymentMetrics(
             throw new IllegalArgumentException(
                     "Missing payments cannot exceed orders");
         }
+
+        if (missing == orders && duplicates > 0) {
+    throw new IllegalArgumentException(
+            "Duplicates require at least one charged order");
+}
 
         if (charges != (long) orders - missing + duplicates) {
             throw new IllegalArgumentException(
