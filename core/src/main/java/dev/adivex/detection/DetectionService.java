@@ -1,10 +1,12 @@
 package dev.adivex.detection;
 
 import dev.adivex.incident.Incident;
-
-import java.util.List;
-
 import dev.adivex.incident.IncidentConstraints;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
@@ -27,7 +29,8 @@ public class DetectionService {
 
     public List<Incident> detectFromReplay(String strategy) {
 
-        PaymentMetrics metrics = replayClient.fetchMetrics(strategy);
+        PaymentMetrics metrics =
+                replayClient.fetchMetrics(strategy);
 
         return detectAndCreateIncidents(metrics);
     }
@@ -35,24 +38,36 @@ public class DetectionService {
     public List<Incident> detectAndCreateIncidents(
             PaymentMetrics metrics) {
 
-        List<DetectedFailure> failures = detector.detect(metrics);
+        List<DetectedFailure> failures =
+                detector.detect(metrics);
 
         if (failures.isEmpty()) {
             return List.of();
         }
 
+        UUID runId = UUID.randomUUID();
+        Instant recordedAt = Instant.now();
+
         try {
-            return transactionService.process(failures);
+            return transactionService.process(
+                    failures,
+                    metrics,
+                    runId,
+                    recordedAt);
 
         } catch (DataIntegrityViolationException exception) {
 
-            if (!IncidentConstraints.isDuplicateActiveIncident(exception)) {
+            if (!IncidentConstraints
+                    .isDuplicateActiveIncident(exception)) {
+
                 throw exception;
             }
 
-            return transactionService.process(failures);
+            return transactionService.process(
+                    failures,
+                    metrics,
+                    runId,
+                    recordedAt);
         }
     }
-
-
 }
