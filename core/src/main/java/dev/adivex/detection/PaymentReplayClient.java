@@ -1,5 +1,7 @@
 package dev.adivex.detection;
 
+import dev.adivex.tournament.TournamentConfig;
+
 import java.net.SocketTimeoutException;
 import java.util.Set;
 
@@ -52,24 +54,63 @@ public class PaymentReplayClient {
 
     public PaymentMetrics fetchMetrics(String strategy) {
 
-        if (strategy == null ||
-                !ALLOWED_STRATEGIES.contains(strategy)) {
+        return request(
+                strategy,
+                "/replay/{strategy}",
+                strategy);
+    }
 
-            throw new IllegalArgumentException("Invalid strategy");
+    public PaymentMetrics fetchSimulation(
+            String strategy,
+            TournamentConfig config) {
+
+        PaymentMetrics metrics = request(
+                strategy,
+                "/api/simulations/{strategy}?orders={orders}"
+                        + "&failureRatePercent={rate}"
+                        + "&scenario={scenario}&seed={seed}",
+                strategy,
+                config.orders(),
+                config.failureRatePercent(),
+                config.scenario().name(),
+                config.seed());
+
+        if (metrics.orders() != config.orders()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    "Simulation order count mismatch");
+        }
+
+        return metrics;
+    }
+
+    private PaymentMetrics request(
+            String strategy,
+            String uriTemplate,
+            Object... variables) {
+
+        if (strategy == null
+                || !ALLOWED_STRATEGIES.contains(strategy)) {
+
+            throw new IllegalArgumentException(
+                    "Invalid strategy");
         }
 
         PaymentMetrics metrics;
 
         try {
+
             metrics = client.get()
-                    .uri("/replay/{strategy}", strategy)
+                    .uri(uriTemplate, variables)
                     .retrieve()
                     .body(PaymentMetrics.class);
 
         } catch (ResourceAccessException ex) {
 
             HttpStatus status =
-                    ex.getMostSpecificCause() instanceof SocketTimeoutException
+                    ex.getMostSpecificCause()
+                            instanceof SocketTimeoutException
                             ? HttpStatus.GATEWAY_TIMEOUT
                             : HttpStatus.SERVICE_UNAVAILABLE;
 
@@ -86,8 +127,8 @@ public class PaymentReplayClient {
                     ex);
         }
 
-        if (metrics == null ||
-                !strategy.equals(metrics.strategy())) {
+        if (metrics == null
+                || !strategy.equals(metrics.strategy())) {
 
             throw new ResponseStatusException(
                     HttpStatus.BAD_GATEWAY,
