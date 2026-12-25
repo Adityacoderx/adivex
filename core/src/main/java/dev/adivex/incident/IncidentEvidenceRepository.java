@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Repository
@@ -53,6 +54,14 @@ public class IncidentEvidenceRepository {
                 incident, runId, metrics, failure, recordedAt, simulationConfig);
 
         jpaRepository.save(evidence);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<IncidentEvidence> findByIncidentIdAndRunId(
+            Long incidentId, UUID runId) {
+
+        return jpaRepository.findByIncident_IdAndRunId(incidentId, runId)
+                .map(IncidentEvidenceEntity::toDomain);
     }
 
     @Transactional(readOnly = true)
