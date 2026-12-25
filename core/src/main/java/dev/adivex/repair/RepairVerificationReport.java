@@ -31,12 +31,12 @@ public record RepairVerificationReport(
         }
     }
 
-    @JsonProperty("recommendedStrategy")
+    @JsonProperty(value = "recommendedStrategy", access = JsonProperty.Access.READ_ONLY)
     public String recommendedStrategy() {
         return after == null ? null : after.strategy();
     }
 
-    @JsonProperty("failureReproduced")
+    @JsonProperty(value = "failureReproduced", access = JsonProperty.Access.READ_ONLY)
     public boolean failureReproduced() {
         return outcome != Outcome.FAILURE_NOT_REPRODUCED;
     }
