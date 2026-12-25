@@ -3,6 +3,7 @@ package dev.adivex.detection;
 import dev.adivex.incident.Incident;
 import dev.adivex.incident.IncidentService;
 import dev.adivex.incident.IncidentEvidenceRepository;
+import dev.adivex.tournament.TournamentConfig;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -33,6 +34,22 @@ public class DetectionTransactionService {
             UUID runId,
             Instant recordedAt) {
 
+        return process(
+                failures,
+                metrics,
+                runId,
+                recordedAt,
+                null);
+    }
+
+    @Transactional
+    public List<Incident> process(
+            List<DetectedFailure> failures,
+            PaymentMetrics metrics,
+            UUID runId,
+            Instant recordedAt,
+            TournamentConfig simulationConfig) {
+
         List<Incident> incidents = new ArrayList<>();
 
         for (DetectedFailure failure : failures) {
@@ -48,7 +65,8 @@ public class DetectionTransactionService {
                     runId,
                     metrics,
                     failure,
-                    recordedAt);
+                    recordedAt,
+                    simulationConfig);
 
             incidents.add(incident);
         }

@@ -2,6 +2,7 @@ package dev.adivex.detection;
 
 import dev.adivex.incident.Incident;
 import dev.adivex.incident.IncidentConstraints;
+import dev.adivex.tournament.TournamentConfig;
 
 import java.time.Instant;
 import java.util.List;
@@ -28,46 +29,50 @@ public class DetectionService {
     }
 
     public List<Incident> detectFromReplay(String strategy) {
-
-        PaymentMetrics metrics =
-                replayClient.fetchMetrics(strategy);
-
-        return detectAndCreateIncidents(metrics);
+        return detectAndCreateIncidents(replayClient.fetchMetrics(strategy));
     }
 
-    public List<Incident> detectAndCreateIncidents(
-            PaymentMetrics metrics) {
+    public List<Incident> detectAndCreateIncidents(PaymentMetrics metrics) {
+        // Manual metrics and the original replay endpoint have no recorded seed.
+        return detectAndCreateIncidents(metrics, UUID.randomUUID(), null);
+    }
 
-        List<DetectedFailure> failures =
-                detector.detect(metrics);
+    public SimulationDetectionResult detectFromSimulation(
+            String strategy,
+            TournamentConfig config) {
+
+        // Fetch once, before opening the database transaction.
+        PaymentMetrics metrics = replayClient.fetchSimulation(strategy, config);
+        UUID runId = UUID.randomUUID();
+        List<Incident> incidents = detectAndCreateIncidents(metrics, runId, config);
+
+        return new SimulationDetectionResult(runId, config, metrics, incidents);
+    }
+
+    private List<Incident> detectAndCreateIncidents(
+            PaymentMetrics metrics,
+            UUID runId,
+            TournamentConfig simulationConfig) {
+
+        List<DetectedFailure> failures = detector.detect(metrics);
 
         if (failures.isEmpty()) {
             return List.of();
         }
 
-        UUID runId = UUID.randomUUID();
         Instant recordedAt = Instant.now();
 
         try {
             return transactionService.process(
-                    failures,
-                    metrics,
-                    runId,
-                    recordedAt);
-
+                    failures, metrics, runId, recordedAt, simulationConfig);
         } catch (DataIntegrityViolationException exception) {
-
-            if (!IncidentConstraints
-                    .isDuplicateActiveIncident(exception)) {
-
+            if (!IncidentConstraints.isDuplicateActiveIncident(exception)) {
                 throw exception;
             }
 
+            // Only retry the database work, with the same observation and run ID.
             return transactionService.process(
-                    failures,
-                    metrics,
-                    runId,
-                    recordedAt);
+                    failures, metrics, runId, recordedAt, simulationConfig);
         }
     }
 }
