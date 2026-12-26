@@ -1,6 +1,8 @@
 package dev.adivex.repair;
 
+import dev.adivex.incident.IncidentEvidence;
 import dev.adivex.incident.IncidentEvidenceRepository;
+import dev.adivex.tournament.TournamentReport;
 import dev.adivex.tournament.TournamentService;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -28,18 +30,33 @@ public class RepairVerificationService {
     }
 
     public SavedRepairVerification verify(Long incidentId, UUID runId) {
+        var evidence = requireEvidence(incidentId, runId);
+        var tournament = tournamentService.run(evidence.simulationConfig());
+        return verifyAndSave(evidence, tournament);
+    }
+
+    public SavedRepairVerification verifyWithTournament(
+            Long incidentId, UUID runId, TournamentReport tournament) {
+
+        var evidence = requireEvidence(incidentId, runId);
+        return verifyAndSave(evidence, tournament);
+    }
+
+    private IncidentEvidence requireEvidence(Long incidentId, UUID runId) {
         var evidence = evidenceRepository.findByIncidentIdAndRunId(incidentId, runId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "No evidence for this incident and run"));
 
-        var config = evidence.simulationConfig();
-        if (config == null) {
+        if (evidence.simulationConfig() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "This evidence has no simulation configuration. Start a new simulation.");
         }
+        return evidence;
+    }
 
-        // The read transaction has finished before the calls to payment-demo.
-        var tournament = tournamentService.run(config);
+    private SavedRepairVerification verifyAndSave(
+            IncidentEvidence evidence, TournamentReport tournament) {
+
         RepairVerificationReport report;
         try {
             report = engine.verify(evidence, tournament);
@@ -47,8 +64,6 @@ public class RepairVerificationService {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                     "Inconsistent simulation results", invalidReport);
         }
-
-        // Only a completed result reaches the short database write transaction.
         return history.append(report);
     }
 }
