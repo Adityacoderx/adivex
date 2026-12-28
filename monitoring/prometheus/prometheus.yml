@@ -1,0 +1,10 @@
+# Local ADIVEX Core running with the observability profile.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 5s
+
+scrape_configs:
+  - job_name: adivex-core
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['127.0.0.1:9091']
