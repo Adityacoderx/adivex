@@ -1,0 +1,145 @@
+rule_files:
+  - ../rules/payment-alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: Existing duplicate total stays flat
+    interval: 15s
+    input_series:
+      - series: 'adivex_incident_affected_total{application="adivex-core",job="adivex-core",instance="127.0.0.1:9091",failure_type="duplicate_payment"}'
+        values: '900+0x12'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AdivexDuplicateCharges
+        exp_alerts: []
+
+  - name: An increase triggers the alert and a flat counter clears it
+    interval: 15s
+    input_series:
+      - series: 'adivex_incident_affected_total{application="adivex-core",job="adivex-core",instance="127.0.0.1:9091",failure_type="duplicate_payment"}'
+        values: '900 900 1200+0x10'
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: AdivexDuplicateCharges
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: AdivexDuplicateCharges
+        exp_alerts:
+          - exp_labels:
+              application: adivex-core
+              job: adivex-core
+              instance: '127.0.0.1:9091'
+              failure_type: duplicate_payment
+              severity: critical
+            exp_annotations:
+              summary: New duplicate charges in the payment simulation
+              description: Check the affected run and compare the retry strategy with idempotent retry.
+      - eval_time: 3m
+        alertname: AdivexDuplicateCharges
+        exp_alerts: []
+
+  - name: A reset to zero alone is quiet and a new duplicate after reset fires
+    interval: 15s
+    input_series:
+      - series: 'adivex_incident_affected_total{job="adivex-core",failure_type="duplicate_payment"}'
+        values: '900 900 0 0 1'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: AdivexDuplicateCharges
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: AdivexDuplicateCharges
+        exp_alerts:
+          - exp_labels:
+              job: adivex-core
+              failure_type: duplicate_payment
+              severity: critical
+            exp_annotations:
+              summary: New duplicate charges in the payment simulation
+              description: Check the affected run and compare the retry strategy with idempotent retry.
+
+  - name: Missing charges and timeouts remain separate from duplicate charges
+    interval: 15s
+    input_series:
+      - series: 'adivex_incident_affected_total{job="adivex-core",failure_type="missing_payment"}'
+        values: '0 0 4'
+      - series: 'adivex_incident_affected_total{job="adivex-core",failure_type="payment_timeout"}'
+        values: '0 0 6'
+      - series: 'adivex_incident_affected_total{job="another-job",failure_type="duplicate_payment"}'
+        values: '0 0 10'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: AdivexMissingCharges
+        exp_alerts:
+          - exp_labels:
+              job: adivex-core
+              failure_type: missing_payment
+              severity: critical
+            exp_annotations:
+              summary: New missing charges in the payment simulation
+              description: Compare expected orders and missing charges in the incident evidence.
+      - eval_time: 30s
+        alertname: AdivexPaymentTimeout
+        exp_alerts:
+          - exp_labels:
+              job: adivex-core
+              failure_type: payment_timeout
+              severity: warning
+            exp_annotations:
+              summary: New missing payment acknowledgements in the simulation
+              description: Check whether charges went through before considering a retry.
+      - eval_time: 30s
+        alertname: AdivexDuplicateCharges
+        exp_alerts: []
+
+  - name: A short scrape outage recovers within the grace period
+    interval: 15s
+    input_series:
+      - series: 'up{job="adivex-core",instance="127.0.0.1:9091"}'
+        values: '1 0 0 0 1 1'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: AdivexCoreUnavailable
+        exp_alerts: []
+      - eval_time: 1m15s
+        alertname: AdivexCoreUnavailable
+        exp_alerts: []
+
+  - name: A sustained scrape outage fires after a minute and clears on recovery
+    interval: 15s
+    input_series:
+      - series: 'up{job="adivex-core",instance="127.0.0.1:9091"}'
+        values: '1 0 0 0 0 0 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: AdivexCoreUnavailable
+        exp_alerts: []
+      - eval_time: 1m15s
+        alertname: AdivexCoreUnavailable
+        exp_alerts:
+          - exp_labels:
+              job: adivex-core
+              severity: critical
+            exp_annotations:
+              summary: Prometheus cannot scrape ADIVEX Core
+              description: Check the adivex-core target, the observability profile and the management port.
+      - eval_time: 1m30s
+        alertname: AdivexCoreUnavailable
+        exp_alerts: []
+
+  - name: Absence of the Core job is also an outage
+    interval: 15s
+    input_series:
+      - series: 'up{job="other"}'
+        values: '1+0x5'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: AdivexCoreUnavailable
+        exp_alerts:
+          - exp_labels:
+              job: adivex-core
+              severity: critical
+            exp_annotations:
+              summary: Prometheus cannot scrape ADIVEX Core
+              description: Check the adivex-core target, the observability profile and the management port.
