@@ -1,0 +1,39 @@
+groups:
+  - name: adivex.payment-reliability
+    interval: 15s
+    rules:
+      # A positive increase means new impact between observed samples.
+      # Exact counts belong in the evidence records, not the extrapolated increase.
+      - alert: AdivexDuplicateCharges
+        expr: increase(adivex_incident_affected_total{job="adivex-core",failure_type="duplicate_payment"}[2m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: New duplicate charges in the payment simulation
+          description: Check the affected run and compare the retry strategy with idempotent retry.
+
+      - alert: AdivexMissingCharges
+        expr: increase(adivex_incident_affected_total{job="adivex-core",failure_type="missing_payment"}[2m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: New missing charges in the payment simulation
+          description: Compare expected orders and missing charges in the incident evidence.
+
+      - alert: AdivexPaymentTimeout
+        expr: increase(adivex_incident_affected_total{job="adivex-core",failure_type="payment_timeout"}[2m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: New missing payment acknowledgements in the simulation
+          description: Check whether charges went through before considering a retry.
+
+      # Covers failed scrapes and a missing job. Allow time for startup or a brief restart.
+      - alert: AdivexCoreUnavailable
+        expr: (max by (job) (up{job="adivex-core"}) == 0) or absent(up{job="adivex-core"})
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Prometheus cannot scrape ADIVEX Core
+          description: Check the adivex-core target, the observability profile and the management port.
