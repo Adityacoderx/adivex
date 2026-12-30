@@ -1,0 +1,10 @@
+# Local receiver for inspecting Prometheus alerts before the Core webhook is enabled.
+route:
+  receiver: adivex-local
+  group_by: ['job', 'alertname', 'instance']
+  group_wait: 5s
+  group_interval: 15s
+  repeat_interval: 1h
+
+receivers:
+  - name: adivex-local
